@@ -1,5 +1,6 @@
 import argparse
 import re
+import subprocess
 import sys
 from pathlib import Path
 
@@ -89,7 +90,7 @@ class Compiler:
             right = self.operand("a5")
             self.code.append(f"{instruction} a2, {left}, {right}")
         elif left != "a2":
-            self.code.append(f"mov a2, {left}")
+            self.code.append(f"mov.n a2, {left}")
         self.code.append("retw.n")
 
     def compile(self):
@@ -100,6 +101,7 @@ class Compiler:
             f".global {symbol}",
             f".type {symbol}, @function",
             f"{symbol}:",
+            ".begin no-transform",
             "entry a1, 32",
             "extui a2, a2, 0, 8",
             "extui a3, a3, 0, 8",
@@ -119,7 +121,7 @@ class Compiler:
         self.expect("}")
         if self.token is not None:
             raise ValueError(f"unexpected trailing token {self.token!r}")
-        self.code.append(f".size {symbol}, .-{symbol}")
+        self.code.extend([".end no-transform", f".size {symbol}, .-{symbol}"])
         return "\n".join(self.code) + "\n"
 
 
@@ -127,17 +129,39 @@ def compile_source(source):
     return Compiler(source).compile()
 
 
+def certify(programs):
+    driver = Path(__file__).resolve().parent / "formal/lean/.lake/build/bin/certify"
+    records = []
+    for source, text in programs:
+        if any(c in source or c in text for c in ("\0", "\x01")):
+            raise ValueError("invalid control character in compiler input or output")
+        records.append(source + "\x01" + text)
+    result = subprocess.run([driver], input="\0".join(records),
+                            encoding="utf-8", stdout=subprocess.PIPE)
+    lines = result.stdout.splitlines()
+    if result.returncode or len(lines) != len(records):
+        raise ValueError(f"Lean rejected translation {len(lines) + 1}")
+    return [bytes(map(int, line.split())) for line in lines]
+
+
 def main():
     parser = argparse.ArgumentParser(description="Compile one Rattle u8 function to ESP32-S3 assembly")
     parser.add_argument("source", type=Path)
     parser.add_argument("-o", type=Path, required=True)
+    parser.add_argument("--checked", action="store_true", help="verify translation with Lean")
     args = parser.parse_args()
     try:
-        assembly = compile_source(args.source.read_text(encoding="utf-8"))
+        source = args.source.read_text(encoding="utf-8")
+        assembly = compile_source(source)
+        if args.checked:
+            script = Path(__file__).resolve().parent / "formal/verify.sh"
+            subprocess.run(["sh", script], check=True)
+            certify([(source, assembly)])
         args.o.write_text(assembly, encoding="ascii")
-    except (OSError, ValueError) as error:
+    except (OSError, ValueError, subprocess.CalledProcessError) as error:
         parser.error(str(error))
-    print(f"{args.source}: unproved Xtensa output, contracts unchecked", file=sys.stderr)
+    mode = "Lean-checked translation" if args.checked else "unchecked translation"
+    print(f"{args.source}: {mode}, AnTT contracts unchecked", file=sys.stderr)
 
 
 if __name__ == "__main__":
