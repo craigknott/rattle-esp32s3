@@ -9,15 +9,18 @@ references for **all 65,536 input pairs each**.
 
 **Scope** — This is a standalone compiler for a small source subset. It has its
 own parser and code generator. It does not run the upstream compiler, translate
-through C or Rust, or interpret source on the device. There is no upstream
-`rattle --target` integration, AnTT check or Xtensa proof. Only the emulator
-has been tested.
+through C or Rust, or interpret source on the device. A [local Lean proof](formal/README.md) covers the modeled instruction
+sequence for every supported function body. There is no upstream
+`rattle --target` integration or AnTT check. Only the emulator has been tested.
 
 ## Verify
 
 `make test` runs the compiler tests with Python's standard library.
 `make firmware` also needs PlatformIO and builds the Arduino ELF with two jobs.
-`make verify` runs both, inspects the objects and linked calls, then boots a local
+`make formal` runs the Lean 4.36.0 proofs and axiom audit. Install
+[elan](https://github.com/leanprover/elan) and run
+`elan toolchain install leanprover/lean4:v4.36.0` before the first proof build.
+`make verify` runs all three, inspects the objects and linked calls, then boots a local
 8 MiB image in QEMU. No board, serial device or upload step is needed.
 
 The commands below are for macOS on Apple Silicon. Have Make, uv, curl, tar,
@@ -120,6 +123,12 @@ pub fn max(x: u8, y: u8) -> u8
   fails compilation. The subset parser is not an upstream validity checker.
 
 ## Proof boundary
+
+The [local proof](formal/README.md) covers every supported typed function
+body under explicit Xtensa instruction semantics. It proves a zero-extended
+result equal to source evaluation within ten instructions, even when the
+upper argument bits are arbitrary. The theorem alone does not establish
+that the Python compiler or the linked binary implements that model.
 
 Upstream [checks contracts over MIR][rattle], its intermediate representation.
 Source-to-MIR correctness is trusted. The [guide example][guide] comes from

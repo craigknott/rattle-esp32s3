@@ -3,3 +3,4 @@
 /harness/max.S
 /harness/mask.S
 __pycache__/
+/formal/lean/.lake/
