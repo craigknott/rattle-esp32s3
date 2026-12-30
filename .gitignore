@@ -1,0 +1,5 @@
+/.build/
+/.pio/
+/harness/max.S
+/harness/mask.S
+__pycache__/
