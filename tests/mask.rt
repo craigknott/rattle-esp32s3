@@ -1,0 +1,4 @@
+#[total]
+pub fn mask(value: u8, flags: u8) -> u8 {
+    if flags >= 128 { value ^ flags } else { value & 127 }
+}
