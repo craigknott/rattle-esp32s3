@@ -1,0 +1,5 @@
+name = "rattle_s3"
+defaultTargets = ["Model"]
+
+[[lean_lib]]
+name = "Model"

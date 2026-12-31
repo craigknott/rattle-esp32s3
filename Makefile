@@ -1,9 +1,12 @@
 PYTHON ?= python3
 export PLATFORMIO_CORE_DIR := $(CURDIR)/.build/pio
 
-.PHONY: verify test firmware
-verify: test firmware
+.PHONY: verify test formal firmware
+verify: test formal firmware
 	$(PYTHON) verify.py
+
+formal:
+	sh formal/verify.sh
 
 test:
 	$(PYTHON) -m unittest discover -s tests
