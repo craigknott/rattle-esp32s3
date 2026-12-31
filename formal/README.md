@@ -38,16 +38,21 @@ machine separately. The source has byte values, three bitwise operations and
 six unsigned comparisons. The machine has 32-bit registers, explicit writes,
 a fall-through and a taken branch, and a return. Each code path ends in
 `retw.n`. A fuel-limited execution returns `none` when it runs out of steps.
-The following locations refer to the compiler at the commit above.
+The table maps the current [compiler](../rattle_s3.py) and [ELF and host
+checks](../verify.py) to the proofs. The [checked emitter](https://github.com/craigknott/rattle-esp32s3/tree/a857d5b8ce28c01d58b78bcdbd9bd34c84452199)
+uses explicit `mov.n` and no-transform directives. The earlier, unvalidated
+assembly at the scope confirmation commit will fail the current text check.
 
 | Source path | Lean definitions and checks |
 | --- | --- |
-| `rattle_s3.py:44–72` | `Arg` refers to either parameter or any byte literal. `Arg.reg`, `Arg.load` and `pair` choose input and temporary registers. |
-| `rattle_s3.py:74–83` | `Test.holds` evaluates the source predicate. `branch_correct` covers inversion, exchanged operands and 32-bit unsigned comparison. |
-| `rattle_s3.py:85–93` | `result_correct` proves the actual return value for every result form, including aliasing and two literals. |
-| `rattle_s3.py:95–123` | `lower_correct` composes both arms. `compile_correct` includes both low-byte extractions and permits arbitrary high bits. |
-| `rattle_s3.py:103–119` | `result_bound`, `compile_bound`, `within_depth` and `returns_in_ten` prove return with the correct value in at most ten modeled instructions. |
-| `verify.py:82–84` | `max_spec` and `mask_spec` specialize the result to unsigned maximum and the conditional XOR or remainder operation. |
+| `rattle_s3.py:45–73` | `Arg` refers to either parameter or any byte literal. `Arg.reg`, `Arg.load` and `pair` choose input and temporary registers. |
+| `rattle_s3.py:75–84` | `Test.holds` evaluates the source predicate. `branch_correct` covers inversion, exchanged operands and 32-bit unsigned comparison. |
+| `rattle_s3.py:86–94` | `result_correct` proves the actual return value for every result form, including aliasing and two literals. |
+| `rattle_s3.py:96–125` | `lower_correct` composes both arms. `compile_correct` includes both low-byte extractions and permits arbitrary high bits. |
+| `rattle_s3.py:104–120` | `result_bound`, `compile_bound`, `within_depth` and `returns_in_ten` prove return with the correct value in at most ten modeled instructions. |
+| `verify.py:124–137` | `max_spec` and `mask_spec` specialize the result to unsigned maximum and the conditional XOR or remainder operation. |
+| `rattle_s3.py:132–148` | [Main.lean](lean/Main.lean) passes each source and candidate to [Checked.lean](lean/Checked.lean). The `certified` theorem connects `parse`, `assembly` and `encode` to `returns_in_ten`. |
+| `verify.py:28–89` | `check_bytes`, `check_forms` and `check_code` compare actual ELF bytes to `encode`. The `displacement` theorem bounds the offset of each branch. |
 
 There is no sampling of programs or registers in these theorems. Inputs are
 already in the callee's register window. `entry` counts as one step with no
@@ -76,6 +81,9 @@ and passed only when the manifest expected a violation.
 proof audit and the [Lean validator](lean/Main.lean) before writing assembly.
 Create `.build` first if needed. `make firmware` uses checked mode for both
 functions. `make verify` additionally requires the SDK and emulator.
+Every nonempty `certify` batch runs `sh formal/verify.sh` before invoking
+the validator. This includes direct invocations of `verify.py`. A failed
+audit stops the batch even when a previously built validator exists.
 The plain CLI and the Python `compile_source` function remain unchecked.
 
 [Checked.lean](lean/Checked.lean) parses raw source independently of Python.
@@ -105,7 +113,9 @@ branch address plus four and the branch itself occupies three bytes.
 The build-time `#guard` examples exercise parsing of the actual fixture files,
 the mapping to `maxBody` and `maskBody`, and acceptance of the maximum
 function. These are executable witnesses. They are separate from the
-kernel-checked theorems.
+kernel-checked theorems. Both fixture files are declared as inputs to the
+`Checked` library in [lakefile.toml](lean/lakefile.toml). Changing either
+file forces Lake to recheck the witnesses even on an incremental build.
 
 [verify.py](../verify.py) compares the entire symbol range with Lean's
 encoding in both relocatable and linked ELF files for the two fixtures.

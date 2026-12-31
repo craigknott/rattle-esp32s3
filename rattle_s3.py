@@ -130,12 +130,16 @@ def compile_source(source):
 
 
 def certify(programs):
-    driver = Path(__file__).resolve().parent / "formal/lean/.lake/build/bin/certify"
     records = []
     for source, text in programs:
         if any(c in source or c in text for c in ("\0", "\x01")):
             raise ValueError("invalid control character in compiler input or output")
         records.append(source + "\x01" + text)
+    if not records:
+        return []
+    formal = Path(__file__).resolve().parent / "formal"
+    subprocess.run(["sh", formal / "verify.sh"], check=True)
+    driver = formal / "lean/.lake/build/bin/certify"
     result = subprocess.run([driver], input="\0".join(records),
                             encoding="utf-8", stdout=subprocess.PIPE)
     lines = result.stdout.splitlines()
@@ -154,8 +158,6 @@ def main():
         source = args.source.read_text(encoding="utf-8")
         assembly = compile_source(source)
         if args.checked:
-            script = Path(__file__).resolve().parent / "formal/verify.sh"
-            subprocess.run(["sh", script], check=True)
             certify([(source, assembly)])
         args.o.write_text(assembly, encoding="ascii")
     except (OSError, ValueError, subprocess.CalledProcessError) as error:
