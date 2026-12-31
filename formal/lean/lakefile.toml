@@ -1,5 +1,21 @@
 name = "rattle_s3"
-defaultTargets = ["Model"]
+defaultTargets = ["Model", "Checked", "certify"]
 
 [[lean_lib]]
 name = "Model"
+
+[[lean_lib]]
+name = "Checked"
+needs = ["maxSource", "maskSource"]
+
+[[input_file]]
+name = "maxSource"
+path = "../../examples/max.rt"
+
+[[input_file]]
+name = "maskSource"
+path = "../../tests/mask.rt"
+
+[[lean_exe]]
+name = "certify"
+root = "Main"

@@ -9,28 +9,34 @@ references for **all 65,536 input pairs each**.
 
 **Scope** — This is a standalone compiler for a small source subset. It has its
 own parser and code generator. It does not run the upstream compiler, translate
-through C or Rust, or interpret source on the device. A [local Lean proof](formal/README.md) covers the modeled instruction
-sequence for every supported function body. There is no upstream
-`rattle --target` integration or AnTT check. Only the emulator has been tested.
+through C or Rust, or interpret source on the device. A [local Lean
+proof](formal/README.md) covers the modeled instruction sequence for every
+supported function body. Checked builds validate the source and assembly,
+then compare the actual fixture bytes with Lean's encoding in `make verify`.
+There is no upstream `rattle --target` integration or AnTT check. Only the
+emulator has been tested.
 
 ## Verify
 
 `make test` runs the compiler tests with Python's standard library.
-`make firmware` also needs PlatformIO and builds the Arduino ELF with two jobs.
-`make formal` runs the Lean 4.36.0 proofs and axiom audit. Install
-[elan](https://github.com/leanprover/elan) and run
-`elan toolchain install leanprover/lean4:v4.36.0` before the first proof build.
-`make verify` runs all three, inspects the objects and linked calls, then boots a local
+`make firmware` builds the checked functions and Arduino ELF with two jobs.
+It needs PlatformIO and Lean. `make formal` builds the validator and checks
+the proofs and axiom reports with Lean 4.36.0.
+`make verify` runs the tests, proof checks and firmware build, inspects the
+objects and linked calls, then boots a local
 8 MiB image in QEMU. No board, serial device or upload step is needed.
 
-The commands below are for macOS on Apple Silicon. Have Make, uv, curl, tar,
-shasum and the [QEMU host libraries][qemu-docs] installed. Allow about 4 GiB
-for a fresh build. PlatformIO installs the pinned SDK packages under
+The commands below are for macOS on Apple Silicon. Have
+[elan](https://github.com/leanprover/elan), the Xcode command line tools,
+uv, curl, tar, shasum and the [QEMU host libraries][qemu-docs] installed.
+Allow about 4 GiB for a fresh build in addition to Lean. PlatformIO installs
+the pinned SDK packages under
 `.build/pio`, including a RISC-V ULP toolchain that these functions never use.
 An empty-cache build and a build using installed copies of the same packages
 produced identical `firmware.bin` files on the test host.
 
 ```sh
+elan toolchain install leanprover/lean4:v4.36.0
 mkdir -p .build
 export UV_CACHE_DIR="$PWD/.build/uv-cache"
 uv venv --python 3.12 .build/venv
@@ -57,6 +63,8 @@ PASS ESP32-S3 QEMU: max and mask each matched all 65,536 u8 pairs
 ### What runs
 
 1. [The compiler](rattle_s3.py) generates `harness/max.S` and `harness/mask.S`.
+   With `--checked` it only writes the candidate after the Lean validator
+   independently parses the input and accepts the exact assembly text.
    Each leaf uses a 32-byte frame, extracts the low bytes of `a2` and `a3`,
    returns a zero-extended byte in `a2` and executes `retw.n`. Neither function
    calls a runtime or allocates. The Arduino runtime itself uses a heap.
@@ -64,8 +72,11 @@ PASS ESP32-S3 QEMU: max and mask each matched all 65,536 u8 pairs
    [Arduino setup](harness/main.cpp) into `.pio/build/s3/firmware.elf`.
    The S3 compiler defaults to the windowed ABI. The caller passes arguments in
    `a10` and `a11` across `call8` and reads the result from `a10`.
-3. [The verifier](verify.py) checks `elf32-xtensa-le`, symbol exports, absence of
-   external dependencies in each generated object, and the actual calls,
+3. [The verifier](verify.py) compares every byte of each generated function in
+   its object and linked ELF with Lean's predicted encoding. It also assembles
+   404 additional probes and checks their bytes. It checks `elf32-xtensa-le`,
+   symbol exports, absence of external dependencies in each generated
+   object, and the actual calls,
    entries and returns in the linked disassembly. It merges the bootloader,
    partitions, OTA data and application with esptool. The pinned DIO flash
    configuration matters. The board's default QIO build failed during ESP-IDF
@@ -84,13 +95,15 @@ generation and assembly from the Arduino build.
 
 ```sh
 tools=.build/pio/packages/toolchain-xtensa-esp32s3/bin/xtensa-esp32s3-elf
-python3 rattle_s3.py examples/max.rt -o .build/max.S
+python3 rattle_s3.py --checked examples/max.rt -o .build/max.S
 "$tools-gcc" -c .build/max.S -o .build/max.o
 "$tools-readelf" -h .build/max.o
 "$tools-objdump" -dr .build/max.o
 "$tools-objdump" -d --disassemble=rattle_max .pio/build/s3/firmware.elf
 ```
 
+Without `--checked` the CLI remains a Python-only assembly generator.
+That path does not check the translation. Neither mode checks AnTT contracts.
 The tested `rattle_max` is 18 bytes. The unsigned `bgeu` skips the
 `mov.n a2, a3` when the first byte is at least the second. The exported
 symbol is always `rattle_<name>` with C type `uint8_t (uint8_t, uint8_t)`.
@@ -127,8 +140,12 @@ pub fn max(x: u8, y: u8) -> u8
 The [local proof](formal/README.md) covers every supported typed function
 body under explicit Xtensa instruction semantics. It proves a zero-extended
 result equal to source evaluation within ten instructions, even when the
-upper argument bits are arbitrary. The theorem alone does not establish
-that the Python compiler or the linked binary implements that model.
+upper argument bits are arbitrary. A second theorem connects every accepted
+source and assembly pair to that model. This is translation validation.
+The independent Lean parser defines the accepted source semantics. The proofs
+do not establish that Python accepts every valid input or that the processor
+implements the instruction and encoding definitions. See the
+[assumptions and mutation results](formal/README.md#translation-validation).
 
 Upstream [checks contracts over MIR][rattle], its intermediate representation.
 Source-to-MIR correctness is trusted. The [guide example][guide] comes from
@@ -155,7 +172,8 @@ boundary with explicit assumptions about the foreign runtime.
 | --- | --- |
 | Rattle source and documentation | [`3237c1496bb7566637d2bacf51c67d8c984d4e56`][guide] |
 | Host | macOS 27.0.1 arm64, Python 3.12.13, uv 0.13.13 |
-| PlatformIO | Core 6.1.19, Espressif 32 6.9.0, SCons package 4.40801.0 |
+| Proofs | Lean 4.36.0, no external Lean dependencies |
+| PlatformIO | Core 6.1.19, pyelftools 0.33, Espressif 32 6.9.0, SCons package 4.40801.0 |
 | SDK | Arduino-ESP32 2.0.17 (ESP-IDF 4.4.7), `esp32-s3-devkitc-1` |
 | Cross tools | GCC 8.4.0 esp-2021r2-patch5, GNU binutils 2.35.1.20201223, esptool 4.5.1 |
 | Emulator | Espressif QEMU 9.2.2 `esp_develop_9.2.2_20260417`, machine `esp32s3` |
